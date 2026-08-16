@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, Depends
+from fastapi import FastAPI, Request, Depends, HTTPException
 from contextlib import asynccontextmanager
 
 from log import logger
@@ -17,6 +17,8 @@ import os
 
 from services.order.order_service import get_order_item
 from uuid import uuid4
+
+from authorization import AuthorizationError, verify_payment_grant
 
 load_dotenv()
 
@@ -42,6 +44,7 @@ class AppWideService:
         self.app_name = APP_NAME
         self.session_service = session_service
         self.runner = runner
+        self.used_authorization_nonces: set[str] = set()
 
     def get_shared_resources(self) -> Tuple[InMemorySessionService, Runner]:
         return self.session_service, self.runner
@@ -66,20 +69,43 @@ def get_shared_service() -> AppWideService:
 @app.post("/chat_a2a")
 async def chat(request: Request, service: Annotated[AppWideService, Depends(get_shared_service)]):
     data = await request.json()
-    message = data["message"]
-    user_id_from_request: str = data.get("user_id", "user_01") 
+    message = data.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(status_code=400, detail="message is required")
+    user_id_from_request: str = data.get("user_id", "")
     if not user_id_from_request:
-        return {"error": "user_id is required in the request body"}, 400
+        raise HTTPException(status_code=400, detail="user_id is required")
     logger.info(f"Received parameter for User ID '{user_id_from_request}'")
 
     sign_info_from_request: dict[str, any] = data.get("sign_info", {})
-    logger.info(f"Received parameter for Sign Info '{sign_info_from_request}'")
+    logger.info("Received sign information")
 
     owner_wallet_address_from_request: str = data.get("owner_wallet_address", "")
     logger.info(f"Received parameter for Owner wallet address '{owner_wallet_address_from_request}'")
 
     payment_info_from_request: dict[str, any] = data.get("payment_info", {})
     logger.info(f"Received parameter for Payment info '{payment_info_from_request}'")
+
+    authorization_secret = os.getenv("ZEN7_DELEGATION_AUTH_SECRET", "")
+    if not authorization_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="delegated payment authorization is not configured",
+        )
+    try:
+        authorization_nonce = verify_payment_grant(
+            sign_info_from_request.get("delegation_authorization"),
+            secret=authorization_secret,
+            message=message,
+            user_id=user_id_from_request,
+            owner_wallet_address=owner_wallet_address_from_request,
+            payment_info=payment_info_from_request,
+        )
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if authorization_nonce in service.used_authorization_nonces:
+        raise HTTPException(status_code=409, detail="authorization grant was already used")
+    service.used_authorization_nonces.add(authorization_nonce)
     
     timezone_from_request: str = data.get("timezone", "Asia/Shanghai")
     logger.info(f"Received parameter for Timezone: '{timezone_from_request}'")

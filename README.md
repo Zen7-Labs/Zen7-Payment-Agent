@@ -77,7 +77,8 @@ This design provides developers with a flexible testing environment, supporting 
 - **Private Key Security**: Private keys in the test environment are only for development; use secure key management solutions in production
 - **Network Environment**: Currently supports testnets; production environments require corresponding mainnet configurations
 - **Token Management**: Ensure test wallets have sufficient test tokens for transactions
-- **API Security**: Configure appropriate authentication and authorization mechanisms in production environments
+- **Delegated Actions**: `/chat_a2a` requires a short-lived authorization grant bound to the user and exact payment request. Set `ZEN7_DELEGATION_AUTH_SECRET` only in the payment service and the trusted approval component. Do not expose it to an LLM or delegated agent.
+- **API Security**: Add transport authentication and network access controls appropriate for the deployment. A delegated-action grant does not replace caller authentication.
 
 ## Support
 
